@@ -1,0 +1,230 @@
+---
+title: "Homework 4"
+author: "Zakari L. Billo"
+date: "2026-04-21"
+output: pdf_document
+---
+
+```{r setup, include=FALSE}
+library(tidyverse)
+library(ISLR)
+library(mlbench)
+library(caret)
+library(tidymodels)
+library(randomForest)
+library(ranger)
+library(gbm)
+library(pdp)
+library(pROC)
+library(rpart)
+library(rpart.plot)
+library(party)
+library(partykit)
+library(pROC)
+
+knitr::opts_chunk$set(
+  fig.width = 8,
+  fig.height = 7,
+  fig.align = "center",
+  out.width = "90%"
+)
+
+theme_set(theme_minimal() + theme(legend.position = "bottom"))
+
+options(
+  ggplot2.continuous.colour = "viridis",
+  ggplot2.continuous.fill = "viridis"
+)
+
+scale_colour_discrete = scale_colour_viridis_d
+scale_fill_discrete = scale_fill_viridis_d
+```
+
+# Question 1
+
+Initialize Data
+
+```{r}
+college <- read.csv("data/College.csv",  na = c("NA", ".", "")) |>
+  janitor::clean_names() |>
+  select(-college) |>
+  select(outstate, everything()) |>
+  mutate(across(everything(), as.numeric))
+
+summary(college) # check overall structure
+
+# we should cap graduation rate at 100%
+college$grad_rate[college$grad_rate > 100] <- 100
+college <- na.omit(college)
+
+# matrix of predictors
+x <- model.matrix(outstate ~ ., college)[, -1]
+# vector of response
+y <- college$outstate
+
+# Get the image parameters of the current trellis graph
+theme1 <- trellis.par.get()
+theme1$plot.symbol$col <- rgb(.2, .4, .2, .5)
+theme1$plot.symbol$pch <- 16
+theme1$plot.line$col <- rgb(.8, .1, .1, 1)
+theme1$plot.line$lwd <- 2
+theme1$strip.background$col <- rgb(.0, .2, .6, .2)
+# Set the modified parameters as the global style for the trellis graph
+trellis.par.set(theme1)
+featurePlot(x, y, plot = "scatter", labels = c("", "Y"),
+type = c("p"), layout = c(3, 2))
+```
+
+Partition the dataset into two parts: training data (80%) and test data (20%).
+
+```{r}
+set.seed(1) # Make this reproducible 
+data_split <- initial_split(college, prop = 0.8)
+train_data <- training(data_split)
+test_data  <- testing(data_split)
+```
+
+## A: Build a regression tree on the training data to predict the response. Create a plot of the tree.
+
+```{r}
+ctrl = trainControl(method = "cv") #10-fold cv
+
+set.seed(1) # Set seed
+rpart.fit = train(outstate ~ .,
+                  train_data,
+                  method = "rpart",
+                  tuneGrid = data.frame(cp = exp(seq(-10, -1, length = 100))),
+                  trControl = ctrl)
+ 
+# Plot cp
+plot(rpart.fit, xTrans = log)
+
+# Best tune
+rpart.fit$bestTune
+```
+
+The optimal complexity parameter yielded a regression tree with $cp = 0.00326$.
+
+Plot the final regression tree 
+
+```{r}
+rpart.plot(rpart.fit$finalModel)
+```
+
+## B: Perform random forest on the training data. Report the variable importance and the test error.
+
+```{r}
+# Define grid
+rf.grid = expand.grid(mtry = 1:16,
+                      splitrule = "variance",
+                      min.node.size = 1:10) 
+
+set.seed(1) # Set seed
+rf.fit <- train(outstate ~ . , 
+                train_data, 
+                method = "ranger",
+                tuneGrid = rf.grid,
+                trControl = ctrl)
+
+# Plot
+ggplot(rf.fit, highlight = TRUE)
+```
+
+Assess variable importance 
+
+```{r}
+set.seed(1) # Set seed
+
+rf.final = ranger(outstate ~ .,
+                  train_data,
+                  mtry = rf.fit$bestTune[[1]],
+                  splitrule = "variance",
+                  min.node.size = rf.fit$bestTune[[3]],
+                  importance = "permutation", # Permutation-based variable importance
+                  scale.permutation.importance = TRUE) 
+
+# Bar plot of variable importance in random forest model
+barplot(sort(ranger::importance(rf.final), decreasing = FALSE),
+             las = 2, horiz = TRUE, cex.names = 0.6,
+             col = colorRampPalette(color = c("cyan", "blue"))(16))
+```
+
+Test error 
+
+```{r}
+RMSE(predict(rf.fit, newdata = test_data), test_data$outstate)
+```
+
+$RMSE_{Test} = 1733.86$.
+
+## C: Perform boosting on the training data. Report the variable importance and the test error.
+
+```{r}
+# Define grid
+gbm.grid = expand.grid(n.trees = c(50, 100, 200, 500, 1000, 2000, 5000, 10000),
+                       interaction.depth = 1:4,
+                       shrinkage = c(0.005, 0.01, 0.05),
+                       n.minobsinnode = c(10))
+
+set.seed(1) # Set seed
+
+gbm.fit = train(outstate ~ .,
+                data = train_data,
+                method = "gbm",
+                tuneGrid = gbm.grid,
+                trControl = ctrl,
+                verbose = FALSE)
+
+# Plot
+ggplot(gbm.fit, highlight = TRUE)
+```
+
+Assess variable importance
+
+```{r}
+summary(gbm.fit$finalModel, las = 2, cBars = 16, cex.name = 0.6)
+```
+
+It appears top 5 most important predictors in the boosted model are `expend`, `room_board`, `terminal`, `grad_rate`, and `perc_alumni`. 
+
+Test error 
+
+```{r}
+RMSE(predict(gbm.fit, newdata = test_data), test_data$outstate)
+```
+
+$RMSE_{Test} = 1642.19$.
+
+# Question 2
+
+```{r}
+dat <- read.csv("data/auto.csv",  na = c("NA", ".", "")) |>
+  janitor::clean_names() |> na.omit() |>
+  mutate(
+    mpg_cat = as.factor(mpg_cat),
+    origin = factor(origin, 
+                    levels = c(1, 2, 3), 
+                    labels = c("American", "European", "Japanese")),
+  )
+
+dat <- dat[dat$cylinders != 3, ]
+
+summary(dat)
+
+set.seed(1) # Set seed
+data_split <- initial_split(dat, prop = 0.7)
+
+# Extract the training and test data
+training_data <- training(data_split)
+testing_data <- testing(data_split)
+
+# set up cross validation control
+ctrl <- trainControl(method = "cv", 10,
+                     summaryFunction = twoClassSummary,
+                     classProbs = TRUE)
+```
+
+
+
+
+
