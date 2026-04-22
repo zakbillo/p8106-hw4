@@ -149,6 +149,8 @@ barplot(sort(ranger::importance(rf.final), decreasing = FALSE),
              col = colorRampPalette(color = c("cyan", "blue"))(16))
 ```
 
+`expend` and `room_board` are the strongest predictors of out-of-state tuition. This suggests that a college's financial characteristics drive tuition most, which is intuitive.
+
 Test error 
 
 ```{r}
@@ -185,7 +187,7 @@ Assess variable importance
 summary(gbm.fit$finalModel, las = 2, cBars = 16, cex.name = 0.6)
 ```
 
-It appears top 5 most important (most to least) predictors in the boosted model are `expend`, `room_board`, `terminal`, `grad_rate`, and `perc_alumni`. 
+`expend` dominates with ~58% relative influence, even more so than in random forest. 
 
 Test error 
 
@@ -193,7 +195,8 @@ Test error
 RMSE(predict(gbm.fit, newdata = test_data), test_data$outstate)
 ```
 
-$RMSE_{Test} = 1642.19$.
+$RMSE_{Test} = 1642.19$. Thus, boosting outperforms random forest with a lower test RMSE (1642.19 vs. 1733.86), indicating a modest but meaningful gain in predictive accuracy.
+
 
 # Question 2
 
@@ -260,7 +263,7 @@ rpart.fit4 = rpart::prune(rpart.fit2, cp = cpTable[cpTable[,4]<cpTable[minErr,4]
 rpart.plot(rpart.fit4)
 ```
 
-The tree size with the 1 SE rule has 1 split, compared to the 4 splits with the minimum CV error approach. So, no the tree size corresponding to the lowest cross-validation error is not the same as the tree size obtained using the 1 SE rule?
+The tree size with the 1 SE rule has 1 split, compared to the 4 splits with the minimum CV error approach. So, no, the tree size corresponding to the lowest cross-validation error is not the same as the tree size obtained using the 1 SE rule.
 
 ## B: Perform boosting on the training data and report the variable importance. Report the test data performance.
 
@@ -285,18 +288,20 @@ Assess variable importance
 summary(gbm.fit2$finalModel, las = 2, cBars = 8, cex.name = 0.6)
 ```
 
-The top 5 most important predictors in the AdaBoost model were `weight`. `displacement`, `horsepower`, `year`, `cylinders`.
-
 Test error 
 
 ```{r}
 gmb.pred = predict(gbm.fit2, newdata = testing_data, type = "prob")[,1]
+gbm.pred.class <- predict(gbm.fit2, newdata = testing_data)
 
 # AUC 
 roc.gmb2 = roc(testing_data$mpg_cat, gmb.pred)
 
 # ROC plot
 plot(roc.gmb2, legacy.axes = TRUE)
+
+# Confusion matrix
+confusionMatrix(gbm.pred.class, testing_data$mpg_cat, positive = "high")
 ```
 
 Find the AUC for Adaboost
@@ -307,4 +312,4 @@ auc = roc.gmb2$auc[1]
 auc
 ```
 
-The AUC for the final Adaboost model is $0.985$, demonstrating that the model does a very good job separating the two classes of `mpg_cat`. This is also evident from the ROC curve. 
+The model performs very well, with an AUC of $0.985$, balanced accuracy of $0.923$, and kappa of $0.846$. Sensitivity ($0.911$) and specificity ($0.934$) are both high, implying strong discrimination between high and low mpg vehicles. `weight` and `displacement` account for over 65% of predictive importance, consistent with the fact that heavier, larger-engine vehicles consume more fuel.
