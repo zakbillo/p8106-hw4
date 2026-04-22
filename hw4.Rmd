@@ -185,7 +185,7 @@ Assess variable importance
 summary(gbm.fit$finalModel, las = 2, cBars = 16, cex.name = 0.6)
 ```
 
-It appears top 5 most important predictors in the boosted model are `expend`, `room_board`, `terminal`, `grad_rate`, and `perc_alumni`. 
+It appears top 5 most important (most to least) predictors in the boosted model are `expend`, `room_board`, `terminal`, `grad_rate`, and `perc_alumni`. 
 
 Test error 
 
@@ -224,7 +224,87 @@ ctrl <- trainControl(method = "cv", 10,
                      classProbs = TRUE)
 ```
 
+## A: Build a classification tree using the training data, with mpg cat as the response. Which tree size corresponds to the lowest cross-validation error? Is this the same as the tree size obtained using the 1-SE rule?
 
+```{r}
+set.seed(1) # Set seed
 
+rpart.fit2 = rpart(mpg_cat ~ .,
+              training_data,
+              control = rpart.control(cp = 0)) # 10-fold cv by default
 
+# Plot cp 
+plotcp(rpart.fit2)
 
+# cp table 
+cpTable = printcp(rpart.fit2)
+```
+
+Find the tree with the smallest CV error
+
+```{r}
+minErr = which.min(cpTable[,4]) 
+
+rpart.fit3 = rpart::prune(rpart.fit2, cp = cpTable[minErr,1]) # Prune the tree to the subtree with the lowest error
+
+rpart.plot(rpart.fit3)
+```
+
+The tree with four splits had the lowest CV error.
+
+Now let's check the 1 SE rule 
+
+```{r}
+rpart.fit4 = rpart::prune(rpart.fit2, cp = cpTable[cpTable[,4]<cpTable[minErr,4]+cpTable[minErr,5],1][1])
+
+rpart.plot(rpart.fit4)
+```
+
+The tree size with the 1 SE rule has 1 split, compared to the 4 splits with the minimum CV error approach. So, no the tree size corresponding to the lowest cross-validation error is not the same as the tree size obtained using the 1 SE rule?
+
+## B: Perform boosting on the training data and report the variable importance. Report the test data performance.
+
+```{r}
+set.seed(1) # Set seed
+
+gbm.fit2 = train(mpg_cat ~ .,
+                 training_data,
+                 tuneGrid = gbm.grid,
+                 trControl = ctrl,
+                 method = "gbm",
+                 distribution = "adaboost",
+                 metric = "ROC",
+                 verbose = FALSE)
+
+ggplot(gbm.fit2, highlight = TRUE)
+```
+
+Assess variable importance 
+
+```{r}
+summary(gbm.fit2$finalModel, las = 2, cBars = 8, cex.name = 0.6)
+```
+
+The top 5 most important predictors in the AdaBoost model were `weight`. `displacement`, `horsepower`, `year`, `cylinders`.
+
+Test error 
+
+```{r}
+gmb.pred = predict(gbm.fit2, newdata = testing_data, type = "prob")[,1]
+
+# AUC 
+roc.gmb2 = roc(testing_data$mpg_cat, gmb.pred)
+
+# ROC plot
+plot(roc.gmb2, legacy.axes = TRUE)
+```
+
+Find the AUC for Adaboost
+
+```{r}
+auc = roc.gmb2$auc[1]
+
+auc
+```
+
+The AUC for the final Adaboost model is $0.985$, demonstrating that the model does a very good job separating the two classes of `mpg_cat`. This is also evident from the ROC curve. 
